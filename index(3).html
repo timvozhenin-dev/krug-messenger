@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#6750a4">
+<link rel="manifest" href="./manifest.webmanifest">
+<title>Круг</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px system-ui;background:#f5f2fa;color:#211d28}
+header{background:#6750a4;color:white;padding:18px 16px;font-size:22px;font-weight:700}
+main{max-width:560px;margin:auto;padding:16px}.card{background:white;border-radius:18px;padding:16px;margin:12px 0;box-shadow:0 2px 12px #0000000c}
+input,button{width:100%;padding:13px;border-radius:12px;border:1px solid #c9c3d2;font:inherit;margin:6px 0}
+button{background:#6750a4;color:white;border:0;font-weight:650}button.secondary{background:#eee8f7;color:#33264c}
+small{color:#655f6d}.hidden{display:none}.item{padding:12px;border-bottom:1px solid #eee;cursor:pointer}
+#messages{height:42vh;overflow:auto;background:#faf9fc;border-radius:12px;padding:10px}
+.msg{background:#e9e1f8;padding:9px 12px;border-radius:12px;margin:7px 0;max-width:85%;overflow-wrap:anywhere}
+.msg.mine{background:#dcefe4;margin-left:auto}
+.row{display:flex;gap:8px}.row input{flex:1}.row button{width:90px}
+</style>
+</head>
+<body>
+<header>Круг</header>
+<main>
+<section id="auth" class="card">
+<h2>Вход или регистрация</h2>
+<input id="email" type="email" placeholder="Электронная почта" autocomplete="email">
+<input id="password" type="password" placeholder="Пароль" autocomplete="current-password">
+<input id="username" placeholder="Никнейм (для регистрации)">
+<button id="register">Создать аккаунт</button>
+<button id="login" class="secondary">Войти</button>
+<p id="authStatus"><small>Для регистрации укажи почту, пароль и никнейм.</small></p>
+</section>
+<section id="app" class="hidden">
+<div class="card">
+<div id="who"></div>
+<button id="logout" class="secondary">Выйти</button>
+</div>
+<div class="card">
+<h3>Найти человека</h3>
+<input id="searchName" placeholder="Никнейм">
+<button id="search">Найти</button>
+<div id="searchResult"></div>
+</div>
+<div class="card">
+<h3>Мои чаты</h3><div id="chatList"><small>Пока чатов нет.</small></div>
+</div>
+<div id="chatBox" class="card hidden">
+<h3 id="chatTitle">Чат</h3>
+<div id="messages"></div>
+<div class="row"><input id="messageText" placeholder="Сообщение"><button id="send">Отправить</button></div>
+</div>
+</section>
+<p><small>Тестовая версия. Не отправляй сюда личные или чувствительные данные.</small></p>
+</main>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+ apiKey:"AIzaSyAHO6G-ielqCjPdJ5e4iY-2-F8Dn_zk9pQ",
+ authDomain:"krug-messenger-e29f6.firebaseapp.com",
+ projectId:"krug-messenger-e29f6",
+ storageBucket:"krug-messenger-e29f6.firebasestorage.app",
+ messagingSenderId:"255516343059",
+ appId:"1:255516343059:web:d5255261f4ad678fb238e6"
+};
+firebase.initializeApp(firebaseConfig);
+const auth=firebase.auth(), db=firebase.firestore();
+const $=id=>document.getElementById(id);
+let currentUser=null, currentChat=null, stopMessages=null;
+const status=t=>$("authStatus").textContent=t;
+$("register").onclick=async()=>{
+ const email=$("email").value.trim(), password=$("password").value, username=$("username").value.trim().replace(/^@/,"").toLowerCase();
+ if(!email||!password||!username){status("Заполни почту, пароль и никнейм.");return}
+ if(!/^[a-z0-9_]{3,20}$/.test(username)){status("Никнейм: 3–20 символов, латинские буквы, цифры или _.");return}
+ try{
+  const exists=await db.collection("users").where("username","==",username).limit(1).get();
+  if(!exists.empty){status("Этот никнейм уже занят.");return}
+  const cred=await auth.createUserWithEmailAndPassword(email,password);
+  await db.collection("users").doc(cred.user.uid).set({username,email,createdAt:firebase.firestore.FieldValue.serverTimestamp()});
+  status("Аккаунт создан.");
+ }catch(e){status(e.message)}
+};
+$("login").onclick=async()=>{try{await auth.signInWithEmailAndPassword($("email").value.trim(),$("password").value)}catch(e){status(e.message)}};
+$("logout").onclick=()=>auth.signOut();
+auth.onAuthStateChanged(async user=>{
+ currentUser=user;
+ $("auth").classList.toggle("hidden",!!user); $("app").classList.toggle("hidden",!user);
+ if(user){const d=await db.collection("users").doc(user.uid).get();$("who").textContent="Вы вошли как @"+(d.data()?.username||user.email);loadChats()}
+ else{$("chatBox").classList.add("hidden");if(stopMessages)stopMessages()}
+});
+async function loadChats(){
+ db.collection("chats").where("members","array-contains",currentUser.uid).onSnapshot(async snap=>{
+  const box=$("chatList");box.innerHTML="";
+  if(snap.empty){box.innerHTML="<small>Пока чатов нет.</small>";return}
+  for(const doc of snap.docs){
+   const data=doc.data(), other=(data.members||[]).find(x=>x!==currentUser.uid);
+   const p=other?await db.collection("users").doc(other).get():null;
+   const div=document.createElement("div");div.className="item";div.textContent="@"+(p?.data()?.username||"пользователь");
+   div.onclick=()=>openChat(doc.id,div.textContent);box.appendChild(div);
+  }
+ });
+}
+$("search").onclick=async()=>{
+ const name=$("searchName").value.trim().replace(/^@/,"").toLowerCase();
+ if(!name)return;
+ const q=await db.collection("users").where("username","==",name).limit(1).get();
+ const box=$("searchResult");box.innerHTML="";
+ if(q.empty){box.textContent="Пользователь не найден.";return}
+ const target=q.docs[0];
+ if(target.id===currentUser.uid){box.textContent="Это ваш аккаунт.";return}
+ const b=document.createElement("button");b.textContent="Написать @"+name;
+ b.onclick=async()=>{
+  const members=[currentUser.uid,target.id].sort();
+  const existing=await db.collection("chats").where("members","==",members).limit(1).get();
+  let id;
+  if(existing.empty){const ref=await db.collection("chats").add({members,createdAt:firebase.firestore.FieldValue.serverTimestamp()});id=ref.id}else{id=existing.docs[0].id}
+  openChat(id,"@"+name);
+ };box.appendChild(b);
+};
+function openChat(id,title){
+ currentChat=id;$("chatTitle").textContent=title;$("chatBox").classList.remove("hidden");
+ if(stopMessages)stopMessages();
+ stopMessages=db.collection("chats").doc(id).collection("messages").orderBy("createdAt").onSnapshot(s=>{
+  const box=$("messages");box.innerHTML="";
+  s.forEach(d=>{const m=d.data(),div=document.createElement("div");div.className="msg"+(m.sender===currentUser.uid?" mine":"");div.textContent=m.text||"";box.appendChild(div)});
+  box.scrollTop=box.scrollHeight;
+ });
+}
+$("send").onclick=async()=>{
+ const text=$("messageText").value.trim();if(!text||!currentChat)return;
+ $("messageText").value="";
+ try{await db.collection("chats").doc(currentChat).collection("messages").add({text,sender:currentUser.uid,createdAt:firebase.firestore.FieldValue.serverTimestamp()})}
+ catch(e){alert("Не удалось отправить: "+e.message)}
+};
+if("serviceWorker" in navigator)window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+</script>
+</body></html>
